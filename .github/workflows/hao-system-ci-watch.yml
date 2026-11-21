@@ -162,6 +162,23 @@ jobs:
         id: test
         working-directory: ai-space-generator
         run: python -m pytest ${{ matrix.pytest_args }}
+      - name: Recheck PR 31 HEAD after successful test before claiming current-head PASS
+        id: rebind
+        if: success()
+        uses: actions/github-script@v7
+        env:
+          ADMITTED_HEAD_SHA: ${{ needs.admit-pr31-fresh-validation.outputs.sha }}
+        with:
+          script: |
+            const owner=context.repo.owner, repo=context.repo.repo;
+            const admitted=process.env.ADMITTED_HEAD_SHA;
+            if(owner+'/'+repo!=='1918293/-ai-space-generator' || !/^[a-f0-9]{40}$/.test(admitted))
+              throw new Error('bad repository or admitted SHA');
+            const {data:pr}=await github.rest.pulls.get({owner,repo,pull_number:31});
+            if (pr.state!=='open' || pr.head.sha!==admitted)
+              throw new Error('HEAD_CHANGED_AFTER_TEST; fail-closed rather than stale PASS');
+            core.info('PR31_CURRENT_HEAD_REBIND_PASS='+admitted);
+            core.setOutput('bound','true');
       - name: Write independently recoverable NON_AUTHORITY receipt
         if: always()
         shell: bash
@@ -169,6 +186,7 @@ jobs:
           ADMITTED_HEAD_SHA: ${{ needs.admit-pr31-fresh-validation.outputs.sha }}
           GATE: ${{ matrix.gate }}
           TEST_STEP_OUTCOME: ${{ steps.test.outcome }}
+          HEAD_REBIND_OUTCOME: ${{ steps.rebind.outcome }}
           TEST_JOB_STATUS: ${{ job.status }}
         run: |
           mkdir -p ci-watch-fresh
@@ -186,6 +204,7 @@ jobs:
               'attempt':os.environ['GITHUB_RUN_ATTEMPT'],
               'gate':os.environ['GATE'],
               'test_step_outcome':os.environ['TEST_STEP_OUTCOME'],
+              'post_test_head_rebind_outcome':os.environ['HEAD_REBIND_OUTCOME'],
               'job_status_at_receipt':os.environ['TEST_JOB_STATUS'],
               'provider_mutation':False,
               'google_drive_access':'NOT_ATTEMPTED',
