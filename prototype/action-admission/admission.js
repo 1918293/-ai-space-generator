@@ -101,7 +101,9 @@ function reviseInterpretation(previous, patch) {
 
 function closeOutcome({ execution_receipt, expected_outcome, observed_outcome, user_visible_success }) {
   const tool_success = execution_receipt?.status === 'SUCCESS';
-  const task_success = isDeepStrictEqual(expected_outcome, observed_outcome);
+  // Missing outcome evidence must never be treated as a verified task match.
+  const outcome_evidence_present = expected_outcome != null && observed_outcome != null;
+  const task_success = outcome_evidence_present && isDeepStrictEqual(expected_outcome, observed_outcome);
 
   return Object.freeze({
     tool_success,
