@@ -146,6 +146,23 @@ test('tool success does not imply task or user-visible success', () => {
   assert.equal(result.user_visible_success, false);
 });
 
+test('missing outcome evidence must never count as task success', () => {
+  const cases = [
+    { execution_receipt: { status: 'SUCCESS' } },
+    { execution_receipt: { status: 'SUCCESS' }, expected_outcome: { status: 'PASS' } },
+    { execution_receipt: { status: 'SUCCESS' }, observed_outcome: { status: 'PASS' } },
+    { execution_receipt: { status: 'SUCCESS' }, expected_outcome: null, observed_outcome: null },
+    { execution_receipt: { status: 'SUCCESS' }, expected_outcome: undefined, observed_outcome: undefined },
+  ];
+
+  for (const entry of cases) {
+    const result = closeOutcome(entry);
+    assert.equal(result.tool_success, true);
+    assert.equal(result.task_success, false);
+    assert.equal(result.user_visible_success, false);
+  }
+});
+
 test('task outcome equality ignores object key insertion order', () => {
   const result = closeOutcome({
     execution_receipt: { status: 'SUCCESS' },
