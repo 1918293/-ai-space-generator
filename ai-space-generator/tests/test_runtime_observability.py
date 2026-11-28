@@ -373,11 +373,33 @@ def test_native_completion_unknown_effect_blocks_automatic_replay():
     assert result["automatic_write_replay_allowed"] is False
 
 
-def test_native_completion_fails_before_effect_with_native_error():
-    assert assess_native_completion(_native_sample(
+def test_native_completion_post_dispatch_timeout_is_unknown_not_failed():
+    result = assess_native_completion(_native_sample(
         tool_effect_state="none", readback_observed=False,
         terminal_message_observed=False, native_error_class="timeout",
+    ))
+    assert result["status"] == "UNKNOWN_EFFECT"
+    assert result["automatic_write_replay_allowed"] is False
+
+
+def test_native_completion_failure_before_dispatch_is_verified_failure():
+    assert assess_native_completion(_native_sample(
+        tool_dispatch_observed=False, tool_effect_state="none",
+        readback_observed=False, terminal_message_observed=False,
+        native_error_class="timeout",
     ))["status"] == "EXECUTION_FAILED"
+
+
+def test_native_completion_false_started_with_dispatched_write_is_contradiction():
+    assert assess_native_completion(_native_sample(
+        execution_started=False,
+    ))["status"] == "HOLD_DISPATCH_WITHOUT_EXECUTION"
+
+
+def test_native_completion_post_dispatch_unknown_even_when_terminal_present():
+    assert assess_native_completion(_native_sample(
+        tool_effect_state="none", readback_observed=False,
+    ))["status"] == "UNKNOWN_EFFECT"
 
 
 def test_native_completion_runtime_ack_never_proves_native_delivery():
