@@ -409,9 +409,12 @@ def test_native_completion_runtime_ack_never_proves_native_delivery():
 
 
 def test_native_completion_public_operational_does_not_erase_failure():
+    # Only a verified pre-dispatch failure is safely classified as failure.
+    # Post-dispatch interruption is UNKNOWN_EFFECT regardless of status green.
     assert assess_native_completion(_native_sample(
-        tool_effect_state="none", readback_observed=False,
-        terminal_message_observed=False, native_error_class="stream_interrupted",
+        tool_dispatch_observed=False, tool_effect_state="none",
+        readback_observed=False, terminal_message_observed=False,
+        native_error_class="stream_interrupted",
         public_status_snapshot="operational",
     ))["status"] == "EXECUTION_FAILED"
 
