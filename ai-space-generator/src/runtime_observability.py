@@ -467,11 +467,19 @@ def assess_native_diagnostic_delta(
         problem = _native_evidence_problem(item)
         if problem:
             return {"status": problem}
+    # An unrelated TASK cannot inherit the previous task's synthetic-retest
+    # suppression or be counted as a new event in its diagnostic timeline.
+    if previous["task_id"] != current["task_id"]:
+        return {"status": "HOLD_DIFFERENT_TASK_BASELINE"}
+    # Compare timezone-aware instants, not lexicographical timestamps or
+    # a merely different string representation of the same event.
+    before_time = datetime.fromisoformat(previous["observed_at"].replace("Z", "+00:00"))
+    current_time = datetime.fromisoformat(current["observed_at"].replace("Z", "+00:00"))
     if (
         natural_use is True
-        and current["observed_at"] != previous["observed_at"]
+        and current_time > before_time
         and isinstance(current.get("evidence_refs"), list)
-        and bool(current["evidence_refs"])
+        and any(isinstance(ref, str) and ref.strip() for ref in current["evidence_refs"])
     ):
         return {"status": "ADMIT_NATURAL_USE_EVIDENCE"}
     for field in (
