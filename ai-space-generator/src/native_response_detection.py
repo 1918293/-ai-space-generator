@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -92,6 +93,37 @@ def classify_native_outcome(
     persistence_required: bool = False,
     effect_required: bool = False,
 ) -> DetectionOutcome:
+    # Dataclass annotations do not enforce types at runtime. A non-boolean
+    # string such as "false" must never mint a positive native completion.
+    # Unknown/corrupt envelopes remain uncertain, not verified terminal events.
+    if not isinstance(evidence, NativeContinuationEvidence):
+        return DetectionOutcome.UNKNOWN_EFFECT
+    if not isinstance(evidence.task_id, str) or not evidence.task_id.strip():
+        return DetectionOutcome.UNKNOWN_EFFECT
+    if evidence.mode not in ("EXP", "FAM", "EXE", "INT", "SYS"):
+        return DetectionOutcome.UNKNOWN_EFFECT
+    for value in (
+        evidence.execution_started, evidence.tool_dispatch_observed,
+        evidence.readback_observed, evidence.terminal_message_observed,
+    ):
+        if type(value) is not bool:
+            return DetectionOutcome.UNKNOWN_EFFECT
+    if (
+        evidence.client_surface not in tuple(ClientSurface)
+        or evidence.tool_effect_state not in tuple(ToolEffectState)
+        or evidence.required_input_state not in tuple(RequiredInputState)
+        or evidence.native_error_class not in tuple(NativeErrorClass)
+    ):
+        return DetectionOutcome.UNKNOWN_EFFECT
+    if not isinstance(evidence.observed_at, str):
+        return DetectionOutcome.UNKNOWN_EFFECT
+    try:
+        stamp = datetime.fromisoformat(evidence.observed_at.replace("Z", "+00:00"))
+    except ValueError:
+        return DetectionOutcome.UNKNOWN_EFFECT
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        return DetectionOutcome.UNKNOWN_EFFECT
+
     # Consequential effect ambiguity dominates delivery state. Never use a
     # missing terminal message as permission to replay an unknown side effect.
     if evidence.tool_effect_state == ToolEffectState.UNKNOWN:
