@@ -452,3 +452,14 @@ def test_native_delta_reconciled_effect_is_material():
 
 def test_native_completion_invalid_boolean_values_rejected():
     assert assess_native_completion(_native_sample(terminal_message_observed="true"))["status"] == "HOLD_BOOLEAN_EVIDENCE_INVALID"
+
+
+def test_native_completion_malformed_unhashable_domains_fail_closed():
+    invalid = [
+        ("client_surface", [], "HOLD_CLIENT_SURFACE_INVALID"),
+        ("tool_effect_state", {}, "HOLD_EFFECT_STATE_INVALID"),
+        ("native_error_class", [], "HOLD_NATIVE_ERROR_INVALID"),
+        ("public_status_snapshot", {}, "HOLD_PUBLIC_STATUS_INVALID"),
+    ]
+    for key, value, expected in invalid:
+        assert assess_native_completion(_native_sample(**{key: value}))["status"] == expected
