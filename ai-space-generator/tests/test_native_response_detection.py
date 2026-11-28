@@ -234,11 +234,12 @@ def test_corrupt_boolean_strings_cannot_mint_native_completion():
         "execution_started", "tool_dispatch_observed",
         "readback_observed", "terminal_message_observed",
     ):
-        sample = evidence(
-            **{field: "false"},
-            terminal_message_observed=True,
-            native_error_class=NativeErrorClass.NONE,
-        )
+        values = {
+            "terminal_message_observed": True,
+            "native_error_class": NativeErrorClass.NONE,
+            field: "false",
+        }
+        sample = evidence(**values)
         assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
 
 
@@ -249,11 +250,12 @@ def test_invalid_effect_and_client_surface_are_unknown_not_positive():
         ("native_error_class", {}),
         ("required_input_state", {}),
     ):
-        sample = evidence(
-            **{field: value},
-            terminal_message_observed=True,
-            native_error_class=NativeErrorClass.NONE,
-        )
+        values = {
+            "terminal_message_observed": True,
+            "native_error_class": NativeErrorClass.NONE,
+            field: value,
+        }
+        sample = evidence(**values)
         assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
 
 
