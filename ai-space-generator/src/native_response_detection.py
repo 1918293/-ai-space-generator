@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Callable
 
 
 class ClientSurface(StrEnum):
@@ -135,34 +134,11 @@ def _valid_evidence_envelope(evidence: NativeContinuationEvidence) -> bool:
     return stamp.tzinfo is not None and stamp.utcoffset() is not None
 
 
-def _native_terminal_verified(
-    evidence: NativeContinuationEvidence,
-    verifier: Callable[[NativeContinuationEvidence], bool] | None,
-) -> bool:
-    # No raw envelope field, arbitrary surface label or self-asserted flag proves
-    # delivery in the native ChatGPT UI. The caller must provide a *trusted*
-    # provider-backed verifier that checks this exact task/conversation/event
-    # against the native delivery source. This module has no native host access.
-    if (
-        not callable(verifier)
-        or not evidence.conversation_id.strip()
-        or not evidence.native_terminal_ref.strip()
-        or evidence.native_terminal_ref not in evidence.evidence_refs
-    ):
-        return False
-    try:
-        return verifier(evidence) is True
-    except Exception:
-        # Missing/unavailable/failed host observation must never mint completion.
-        return False
-
-
 def classify_native_outcome(
     evidence: NativeContinuationEvidence,
     *,
     persistence_required: bool = False,
     effect_required: bool = False,
-    native_delivery_verifier: Callable[[NativeContinuationEvidence], bool] | None = None,
 ) -> DetectionOutcome:
     if (
         not _valid_evidence_envelope(evidence)
@@ -205,34 +181,12 @@ def classify_native_outcome(
     if persistence_required and evidence.execution_started and not evidence.readback_observed:
         return DetectionOutcome.UNKNOWN_EFFECT
 
-    required_readback_ok = not persistence_required or evidence.readback_observed
-    required_effect_ok = not effect_required or evidence.tool_effect_state == ToolEffectState.VERIFIED
-
-    # Required upstream input delivery is explicit evidence, not inferred from
-    # terminal/readback state. Missing or unknown delivery cannot be promoted
-    # to positive completion after execution has started.
-    required_input_ok = evidence.required_input_state in (
-        RequiredInputState.NOT_REQUIRED,
-        RequiredInputState.DELIVERED,
-    )
-
-    # Positive completion is whitelist-only: verified terminal delivery, no
-    # native error signal, required inputs delivered, every required readback
-    # satisfied, and every required effect verified.
-    if (
-        evidence.execution_started
-        and evidence.client_surface in (
-            ClientSurface.IOS, ClientSurface.WEB, ClientSurface.WORK
-        )
-        and evidence.terminal_message_observed
-        and evidence.native_error_class == NativeErrorClass.NONE
-        and _native_terminal_verified(evidence, native_delivery_verifier)
-        and required_input_ok
-        and required_readback_ok
-        and required_effect_ok
-    ):
-        return DetectionOutcome.COMPLETE_VERIFIED
-
+    # This offline module has no authenticated native ChatGPT delivery oracle.
+    # Caller-supplied flags, identifiers and even a supplied callback (lambda:
+    # True) are spoofable. Until a trusted host integration independently binds
+    # a native terminal event to this task/conversation, never mint
+    # COMPLETE_VERIFIED from the evidence envelope. That enum is reserved for
+    # a future provider-verified integration, not an offline fallback.
     # Once execution has started, every non-whitelisted terminal state is
     # ambiguous delivery. This includes missing terminal evidence, absent UI
     # error labels, and contradictory terminal+error observations.
