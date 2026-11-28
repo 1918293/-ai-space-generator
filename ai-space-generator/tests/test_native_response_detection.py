@@ -267,3 +267,39 @@ def test_naive_or_unparseable_native_observation_time_fails_closed():
             native_error_class=NativeErrorClass.NONE,
         )
         assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
+
+
+def test_controlled_runtime_terminal_cannot_mint_native_complete():
+    sample = evidence(
+        client_surface=ClientSurface.CONTROLLED_RUNTIME,
+        terminal_message_observed=True,
+        native_error_class=NativeErrorClass.NONE,
+    )
+    assert classify_native_outcome(sample, persistence_required=True) == DetectionOutcome.AMBIGUOUS_DELIVERY
+    assert classify_native_outcome(
+        evidence(
+            client_surface=ClientSurface.UNKNOWN,
+            terminal_message_observed=True,
+            native_error_class=NativeErrorClass.NONE,
+        ), persistence_required=True,
+    ) == DetectionOutcome.AMBIGUOUS_DELIVERY
+
+
+def test_verified_effect_without_dispatched_tool_cannot_mint_completion():
+    sample = evidence(
+        tool_dispatch_observed=False,
+        tool_effect_state=ToolEffectState.VERIFIED,
+        terminal_message_observed=True,
+        native_error_class=NativeErrorClass.NONE,
+    )
+    assert classify_native_outcome(sample, persistence_required=True, effect_required=True) == DetectionOutcome.UNKNOWN_EFFECT
+
+
+def test_real_native_surface_with_terminal_and_readback_still_whitelisted():
+    for surface in (ClientSurface.IOS, ClientSurface.WEB, ClientSurface.WORK):
+        sample = evidence(
+            client_surface=surface,
+            terminal_message_observed=True,
+            native_error_class=NativeErrorClass.NONE,
+        )
+        assert classify_native_outcome(sample, persistence_required=True, effect_required=True) == DetectionOutcome.COMPLETE_VERIFIED
