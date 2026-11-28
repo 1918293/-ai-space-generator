@@ -377,7 +377,7 @@ def _native_evidence_problem(observation: Any) -> str | None:
         return "HOLD_TASK_ID_MISSING"
     if observation["mode"] not in ("EXP", "FAM", "EXE", "INT", "SYS"):
         return "HOLD_MODE_INVALID"
-    if observation["client_surface"] not in _NATIVE_SURFACES:
+    if not isinstance(observation["client_surface"], str) or observation["client_surface"] not in _NATIVE_SURFACES:
         return "HOLD_CLIENT_SURFACE_INVALID"
     for key in (
         "execution_started", "tool_dispatch_observed", "readback_observed",
@@ -385,11 +385,11 @@ def _native_evidence_problem(observation: Any) -> str | None:
     ):
         if type(observation[key]) is not bool:
             return "HOLD_BOOLEAN_EVIDENCE_INVALID"
-    if observation["tool_effect_state"] not in _NATIVE_EFFECTS:
+    if not isinstance(observation["tool_effect_state"], str) or observation["tool_effect_state"] not in _NATIVE_EFFECTS:
         return "HOLD_EFFECT_STATE_INVALID"
-    if observation["native_error_class"] not in _NATIVE_ERRORS:
+    if not isinstance(observation["native_error_class"], str) or observation["native_error_class"] not in _NATIVE_ERRORS:
         return "HOLD_NATIVE_ERROR_INVALID"
-    if observation["public_status_snapshot"] not in _NATIVE_PUBLIC_STATUS:
+    if not isinstance(observation["public_status_snapshot"], str) or observation["public_status_snapshot"] not in _NATIVE_PUBLIC_STATUS:
         return "HOLD_PUBLIC_STATUS_INVALID"
     stamp = observation["observed_at"]
     if not isinstance(stamp, str):
