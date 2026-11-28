@@ -404,6 +404,8 @@ def _native_evidence_problem(observation: Any) -> str | None:
         return "HOLD_DISPATCH_EFFECT_CONTRADICTION"
     if observation["readback_observed"] and observation["tool_effect_state"] == "none":
         return "HOLD_READBACK_EFFECT_CONTRADICTION"
+    if not observation["execution_started"] and observation["tool_dispatch_observed"]:
+        return "HOLD_DISPATCH_WITHOUT_EXECUTION"
     return None
 
 
@@ -422,6 +424,15 @@ def assess_native_completion(observation: Any) -> dict[str, Any]:
     }
     effect = observation["tool_effect_state"]
     if effect == "unknown":
+        return result("UNKNOWN_EFFECT")
+    # When a consequential tool request was dispatched, a missing positive
+    # effect/readback does NOT prove that the provider rejected the write.
+    # A post-dispatch timeout must be reconciled at its original target.
+    if (
+        observation["required_effect"]
+        and observation["tool_dispatch_observed"]
+        and effect == "none"
+    ):
         return result("UNKNOWN_EFFECT")
     if not observation["execution_started"]:
         return result("EXECUTION_FAILED")
