@@ -227,3 +227,41 @@ def test_public_status_change_alone_does_not_trigger_synthetic_retest():
     decision = admit_diagnostic_retest(baseline, correlated)
     assert decision.allowed is True
     assert "public_status_correlated" in decision.basis
+
+
+def test_corrupt_boolean_strings_cannot_mint_native_completion():
+    for field in (
+        "execution_started", "tool_dispatch_observed",
+        "readback_observed", "terminal_message_observed",
+    ):
+        sample = evidence(
+            **{field: "false"},
+            terminal_message_observed=True,
+            native_error_class=NativeErrorClass.NONE,
+        )
+        assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
+
+
+def test_invalid_effect_and_client_surface_are_unknown_not_positive():
+    for field, value in (
+        ("tool_effect_state", []),
+        ("client_surface", []),
+        ("native_error_class", {}),
+        ("required_input_state", {}),
+    ):
+        sample = evidence(
+            **{field: value},
+            terminal_message_observed=True,
+            native_error_class=NativeErrorClass.NONE,
+        )
+        assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
+
+
+def test_naive_or_unparseable_native_observation_time_fails_closed():
+    for timestamp in ("2026-11-28T17:00:00", "not-a-timestamp"):
+        sample = evidence(
+            observed_at=timestamp,
+            terminal_message_observed=True,
+            native_error_class=NativeErrorClass.NONE,
+        )
+        assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
