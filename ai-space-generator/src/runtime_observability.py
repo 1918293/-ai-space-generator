@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterator
+from datetime import datetime
+from typing import Any, Iterator, Mapping
 
 from .execution_control import EvidenceKind, ExecutionRecord
 
@@ -348,3 +349,138 @@ def configure_runtime_telemetry(
     global _ACTIVE_RUNTIME_TELEMETRY
     _ACTIVE_RUNTIME_TELEMETRY = telemetry
     return telemetry
+
+# Issue #23: read-only classification of externally supplied native-client evidence.
+# This is intentionally NOT a ChatGPT iOS/web interceptor, runtime permission
+# boundary, persistence mechanism, or proof that an observation is authentic.
+_NATIVE_REQUIRED = (
+    "task_id", "mode", "client_surface", "observed_at",
+    "execution_started", "tool_dispatch_observed", "tool_effect_state",
+    "readback_observed", "terminal_message_observed", "native_error_class",
+    "public_status_snapshot", "required_effect",
+)
+_NATIVE_SURFACES = frozenset(("ios", "web", "work", "controlled_runtime", "unknown"))
+_NATIVE_ERRORS = frozenset(
+    ("none", "stopped_thinking", "stream_interrupted", "timeout", "other")
+)
+_NATIVE_EFFECTS = frozenset(("none", "verified", "unknown"))
+_NATIVE_PUBLIC_STATUS = frozenset(("operational", "incident", "unknown"))
+
+
+def _native_evidence_problem(observation: Any) -> str | None:
+    """Validate a supplied envelope before making any success/diagnosis claim."""
+    if not isinstance(observation, Mapping):
+        return "HOLD_EVIDENCE_ENVELOPE_MISSING"
+    if any(key not in observation for key in _NATIVE_REQUIRED):
+        return "HOLD_EVIDENCE_FIELDS_MISSING"
+    if not isinstance(observation["task_id"], str) or not observation["task_id"].strip():
+        return "HOLD_TASK_ID_MISSING"
+    if observation["mode"] not in ("EXP", "FAM", "EXE", "INT", "SYS"):
+        return "HOLD_MODE_INVALID"
+    if observation["client_surface"] not in _NATIVE_SURFACES:
+        return "HOLD_CLIENT_SURFACE_INVALID"
+    for key in (
+        "execution_started", "tool_dispatch_observed", "readback_observed",
+        "terminal_message_observed", "required_effect",
+    ):
+        if type(observation[key]) is not bool:
+            return "HOLD_BOOLEAN_EVIDENCE_INVALID"
+    if observation["tool_effect_state"] not in _NATIVE_EFFECTS:
+        return "HOLD_EFFECT_STATE_INVALID"
+    if observation["native_error_class"] not in _NATIVE_ERRORS:
+        return "HOLD_NATIVE_ERROR_INVALID"
+    if observation["public_status_snapshot"] not in _NATIVE_PUBLIC_STATUS:
+        return "HOLD_PUBLIC_STATUS_INVALID"
+    stamp = observation["observed_at"]
+    if not isinstance(stamp, str):
+        return "HOLD_TIMEZONE_AWARE_TIMESTAMP_REQUIRED"
+    try:
+        dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return "HOLD_TIMEZONE_AWARE_TIMESTAMP_REQUIRED"
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return "HOLD_TIMEZONE_AWARE_TIMESTAMP_REQUIRED"
+    if observation["tool_effect_state"] != "none" and not observation["tool_dispatch_observed"]:
+        return "HOLD_DISPATCH_EFFECT_CONTRADICTION"
+    if observation["readback_observed"] and observation["tool_effect_state"] == "none":
+        return "HOLD_READBACK_EFFECT_CONTRADICTION"
+    return None
+
+
+def assess_native_completion(observation: Any) -> dict[str, Any]:
+    """Derive one *scoped* outcome; no synthetic success or automatic write replay.
+
+    Observations are untrusted input: caller must independently verify evidence
+    refs and any real native terminal display. A controlled Runtime acknowledgement
+    must never count as observed iOS/web/Work terminal delivery.
+    """
+    problem = _native_evidence_problem(observation)
+    if problem:
+        return {"status": problem, "automatic_write_replay_allowed": False}
+    result = lambda status: {
+        "status": status, "automatic_write_replay_allowed": False
+    }
+    effect = observation["tool_effect_state"]
+    if effect == "unknown":
+        return result("UNKNOWN_EFFECT")
+    if not observation["execution_started"]:
+        return result("EXECUTION_FAILED")
+    if (
+        observation["native_error_class"] != "none"
+        and effect == "none"
+        and not observation["terminal_message_observed"]
+    ):
+        return result("EXECUTION_FAILED")
+    if not observation["terminal_message_observed"]:
+        return result("AMBIGUOUS_DELIVERY")
+    if observation["native_error_class"] != "none":
+        return result("AMBIGUOUS_DELIVERY")
+    if observation["required_effect"] and not (
+        effect == "verified" and observation["readback_observed"]
+    ):
+        return result("SCOPED_POSITIVE")
+    if observation["client_surface"] in ("controlled_runtime", "unknown"):
+        return result("SCOPED_POSITIVE")
+    return result("COMPLETE_VERIFIED")
+
+
+def assess_native_diagnostic_delta(
+    previous: Any, current: Any, *, natural_use: bool = False
+) -> dict[str, Any]:
+    """Admit a new diagnostic only on a discriminating change or natural use.
+
+    This is a pure decision aid, not an automatic test runner or incident
+    causality assertion. New real-use evidence may be recorded without retest.
+    """
+    for item in (previous, current):
+        problem = _native_evidence_problem(item)
+        if problem:
+            return {"status": problem}
+    if (
+        natural_use is True
+        and current["observed_at"] != previous["observed_at"]
+        and isinstance(current.get("evidence_refs"), list)
+        and bool(current["evidence_refs"])
+    ):
+        return {"status": "ADMIT_NATURAL_USE_EVIDENCE"}
+    for field in (
+        "client_surface", "model_version", "app_version",
+        "tool_provider_version", "network_environment",
+        "provider_telemetry_id", "native_error_class",
+    ):
+        before = previous.get(field)
+        after = current.get(field)
+        if isinstance(before, str) and before and isinstance(after, str) and after != before:
+            return {"status": "ADMIT_MATERIAL_DELTA", "dimension": field}
+    if (
+        previous["tool_effect_state"] == "unknown"
+        and current["tool_effect_state"] == "verified"
+        and current["readback_observed"]
+    ):
+        return {"status": "ADMIT_MATERIAL_DELTA", "dimension": "effect_reconciliation"}
+    if (
+        previous["public_status_snapshot"] != current["public_status_snapshot"]
+        and current.get("incident_time_correlation_verified") is True
+    ):
+        return {"status": "ADMIT_MATERIAL_DELTA", "dimension": "incident_status"}
+    return {"status": "NO_MATERIAL_DELTA_DO_NOT_RETEST"}
