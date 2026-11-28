@@ -58,6 +58,7 @@ class NativeContinuationEvidence:
     native_error_class: NativeErrorClass = NativeErrorClass.NONE
     conversation_id: str = ""
     public_status_snapshot: str = "unknown"
+    public_status_time_correlation_verified: bool = False
     evidence_refs: tuple[str, ...] = ()
     failure_signature: str = ""
     environment_fingerprint: str = ""
@@ -94,6 +95,21 @@ def classify_native_outcome(
     # Consequential effect ambiguity dominates delivery state. Never use a
     # missing terminal message as permission to replay an unknown side effect.
     if evidence.tool_effect_state == ToolEffectState.UNKNOWN:
+        return DetectionOutcome.UNKNOWN_EFFECT
+
+    # Actual tool dispatch contradicts a never-started execution. Do not
+    # conclude a safe pre-dispatch failure from this unresolved evidence.
+    if evidence.tool_dispatch_observed and not evidence.execution_started:
+        return DetectionOutcome.UNKNOWN_EFFECT
+
+    # After a consequential provider call is dispatched, no readback and a
+    # 'none' effect label do not prove the provider rejected the write.
+    if (
+        effect_required
+        and evidence.tool_dispatch_observed
+        and evidence.tool_effect_state == ToolEffectState.NONE
+        and not evidence.readback_observed
+    ):
         return DetectionOutcome.UNKNOWN_EFFECT
 
     # Persistence-required work is not verified until its required readback is
@@ -142,6 +158,10 @@ def admit_diagnostic_retest(
     *,
     natural_use_recurrence: bool = False,
 ) -> DiagnosticAdmission:
+    # Never suppress or admit a new TASK on another TASK's baseline.
+    # Resolve that TASK's own evidence before any diagnostic comparison.
+    if previous.task_id != proposed.task_id:
+        return DiagnosticAdmission(False, "DIFFERENT_TASK_BASELINE")
     if natural_use_recurrence:
         return DiagnosticAdmission(True, "NATURAL_USE_EVIDENCE_ADMITTED", ("natural_use_recurrence",))
 
@@ -154,8 +174,14 @@ def admit_diagnostic_retest(
         delta.append("failure_signature")
     if proposed.provider_trace_available and not previous.provider_trace_available:
         delta.append("provider_trace")
-    if proposed.public_status_snapshot != previous.public_status_snapshot:
-        delta.append("public_status")
+    # Aggregate status change alone is not request-level failure telemetry.
+    # Admit a synthetic comparison only with independently verified timing
+    # correlation, without treating it as proven native-client root cause.
+    if (
+        proposed.public_status_snapshot != previous.public_status_snapshot
+        and proposed.public_status_time_correlation_verified is True
+    ):
+        delta.append("public_status_correlated")
     if (
         previous.tool_effect_state == ToolEffectState.UNKNOWN
         and proposed.tool_effect_state != ToolEffectState.UNKNOWN
