@@ -176,3 +176,54 @@ def test_controlled_runtime_surface_does_not_imply_native_field_delivery():
         terminal_message_observed=False,
     )
     assert classify_native_outcome(sample) == DetectionOutcome.AMBIGUOUS_DELIVERY
+
+
+def test_post_dispatch_unverified_consequential_effect_is_not_execution_failed():
+    sample = evidence(
+        tool_effect_state=ToolEffectState.NONE,
+        readback_observed=False,
+        terminal_message_observed=False,
+        native_error_class=NativeErrorClass.TIMEOUT,
+    )
+    assert classify_native_outcome(sample, effect_required=True) == DetectionOutcome.UNKNOWN_EFFECT
+
+
+def test_pre_dispatch_failure_remains_execution_failed():
+    sample = evidence(
+        execution_started=False, tool_dispatch_observed=False,
+        tool_effect_state=ToolEffectState.NONE,
+        readback_observed=False, terminal_message_observed=False,
+    )
+    assert classify_native_outcome(sample, effect_required=True) == DetectionOutcome.EXECUTION_FAILED
+
+
+def test_dispatched_tool_with_never_started_execution_is_unknown_effect():
+    sample = evidence(
+        execution_started=False,
+        tool_effect_state=ToolEffectState.VERIFIED,
+    )
+    assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
+
+
+def test_different_task_cannot_inherit_diagnostic_dedupe_or_natural_admission():
+    previous = evidence()
+    proposed = evidence(task_id="ROOM_20PHOTOS_SPATIAL_RECONSTRUCTION")
+    assert admit_diagnostic_retest(previous, proposed).code == "DIFFERENT_TASK_BASELINE"
+    assert admit_diagnostic_retest(
+        previous, proposed, natural_use_recurrence=True,
+    ).allowed is False
+
+
+def test_public_status_change_alone_does_not_trigger_synthetic_retest():
+    baseline = evidence(public_status_snapshot="operational")
+    uncorrelated = evidence(public_status_snapshot="incident")
+    assert admit_diagnostic_retest(
+        baseline, uncorrelated,
+    ).code == "NO_MATERIAL_DELTA_DO_NOT_RETEST"
+    correlated = evidence(
+        public_status_snapshot="incident",
+        public_status_time_correlation_verified=True,
+    )
+    decision = admit_diagnostic_retest(baseline, correlated)
+    assert decision.allowed is True
+    assert "public_status_correlated" in decision.basis
