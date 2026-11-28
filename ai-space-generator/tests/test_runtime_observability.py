@@ -4,7 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.runtime_observability import RuntimeTelemetry, otlp_http_signal_endpoints
+from src.runtime_observability import (
+    RuntimeTelemetry, otlp_http_signal_endpoints,
+    assess_native_completion, assess_native_diagnostic_delta,
+)
 from src.runtime_observability_bridge import (
     ObservableMCPControlBridge,
     ObservableReconciliationBroker,
@@ -331,3 +334,121 @@ def test_decision_provenance_is_trace_only_and_summarizes_evidence_without_paylo
     assert "PRIVATE-PROVIDER-SOURCE" not in serialized
     assert "PRIVATE-MODEL-ARGUMENT" not in serialized
     assert "PRIVATE-EXPECTED-DELTA" not in serialized
+
+
+# Issue #23: native delivery is separate from completed tool effects.
+def _native_sample(**changes):
+    packet = {
+        "task_id": "HAO_SYSTEM_ARCHITECTURE_PLANNING",
+        "mode": "SYS",
+        "client_surface": "ios",
+        "observed_at": "2026-11-28T15:30:00+08:00",
+        "execution_started": True,
+        "tool_dispatch_observed": True,
+        "tool_effect_state": "verified",
+        "readback_observed": True,
+        "terminal_message_observed": True,
+        "native_error_class": "none",
+        "public_status_snapshot": "operational",
+        "required_effect": True,
+        "evidence_refs": ["source-receipt"],
+    }
+    packet.update(changes)
+    return packet
+
+
+def test_native_completion_valid_terminal_and_effect():
+    assert assess_native_completion(_native_sample())["status"] == "COMPLETE_VERIFIED"
+
+
+def test_native_completion_missing_terminal_after_readback_is_ambiguous():
+    result = assess_native_completion(_native_sample(terminal_message_observed=False))
+    assert result["status"] == "AMBIGUOUS_DELIVERY"
+    assert result["automatic_write_replay_allowed"] is False
+
+
+def test_native_completion_unknown_effect_blocks_automatic_replay():
+    result = assess_native_completion(_native_sample(tool_effect_state="unknown", readback_observed=False))
+    assert result["status"] == "UNKNOWN_EFFECT"
+    assert result["automatic_write_replay_allowed"] is False
+
+
+def test_native_completion_fails_before_effect_with_native_error():
+    assert assess_native_completion(_native_sample(
+        tool_effect_state="none", readback_observed=False,
+        terminal_message_observed=False, native_error_class="timeout",
+    ))["status"] == "EXECUTION_FAILED"
+
+
+def test_native_completion_runtime_ack_never_proves_native_delivery():
+    assert assess_native_completion(_native_sample(
+        client_surface="controlled_runtime",
+    ))["status"] == "SCOPED_POSITIVE"
+
+
+def test_native_completion_public_operational_does_not_erase_failure():
+    assert assess_native_completion(_native_sample(
+        tool_effect_state="none", readback_observed=False,
+        terminal_message_observed=False, native_error_class="stream_interrupted",
+        public_status_snapshot="operational",
+    ))["status"] == "EXECUTION_FAILED"
+
+
+def test_native_completion_terminal_without_required_readback_not_accepted():
+    assert assess_native_completion(_native_sample(
+        readback_observed=False,
+    ))["status"] == "SCOPED_POSITIVE"
+
+
+def test_native_completion_timezone_and_missing_fields_fail_closed():
+    assert assess_native_completion(_native_sample(observed_at="2026-11-28T15:30:00"))["status"] == "HOLD_TIMEZONE_AWARE_TIMESTAMP_REQUIRED"
+    broken = _native_sample()
+    broken.pop("terminal_message_observed")
+    assert assess_native_completion(broken)["status"] == "HOLD_EVIDENCE_FIELDS_MISSING"
+
+
+def test_native_completion_cannot_claim_verified_effect_without_dispatch():
+    assert assess_native_completion(_native_sample(
+        tool_dispatch_observed=False,
+    ))["status"] == "HOLD_DISPATCH_EFFECT_CONTRADICTION"
+
+
+def test_native_delta_same_signature_retest_stops():
+    base = _native_sample()
+    later = _native_sample(observed_at="2026-11-28T15:40:00+08:00")
+    assert assess_native_diagnostic_delta(base, later)["status"] == "NO_MATERIAL_DELTA_DO_NOT_RETEST"
+
+
+def test_native_delta_different_surface_admitted():
+    result = assess_native_diagnostic_delta(
+        _native_sample(), _native_sample(client_surface="web")
+    )
+    assert result == {"status": "ADMIT_MATERIAL_DELTA", "dimension": "client_surface"}
+
+
+def test_native_delta_new_natural_use_recorded_without_synthetic_retest():
+    result = assess_native_diagnostic_delta(
+        _native_sample(), _native_sample(observed_at="2026-11-28T15:40:00+08:00"),
+        natural_use=True,
+    )
+    assert result["status"] == "ADMIT_NATURAL_USE_EVIDENCE"
+
+
+def test_native_delta_public_status_only_counts_with_time_correlation():
+    base = _native_sample()
+    changed = _native_sample(public_status_snapshot="incident")
+    assert assess_native_diagnostic_delta(base, changed)["status"] == "NO_MATERIAL_DELTA_DO_NOT_RETEST"
+    changed["incident_time_correlation_verified"] = True
+    assert assess_native_diagnostic_delta(base, changed) == {
+        "status": "ADMIT_MATERIAL_DELTA", "dimension": "incident_status"
+    }
+
+
+def test_native_delta_reconciled_effect_is_material():
+    base = _native_sample(tool_effect_state="unknown", readback_observed=False)
+    result = assess_native_diagnostic_delta(base, _native_sample())
+    assert result == {"status": "ADMIT_MATERIAL_DELTA", "dimension": "effect_reconciliation"}
+
+
+def test_native_completion_invalid_boolean_values_rejected():
+    assert assess_native_completion(_native_sample(terminal_message_observed="true"))["status"] == "HOLD_BOOLEAN_EVIDENCE_INVALID"
