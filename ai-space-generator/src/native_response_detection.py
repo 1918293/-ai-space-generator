@@ -129,6 +129,14 @@ def classify_native_outcome(
     if evidence.tool_effect_state == ToolEffectState.UNKNOWN:
         return DetectionOutcome.UNKNOWN_EFFECT
 
+    # A verified tool effect without any observed dispatch cannot be tied
+    # to this continuation. It is not authoritative proof of this run's work.
+    if (
+        evidence.tool_effect_state == ToolEffectState.VERIFIED
+        and not evidence.tool_dispatch_observed
+    ):
+        return DetectionOutcome.UNKNOWN_EFFECT
+
     # Actual tool dispatch contradicts a never-started execution. Do not
     # conclude a safe pre-dispatch failure from this unresolved evidence.
     if evidence.tool_dispatch_observed and not evidence.execution_started:
@@ -166,6 +174,9 @@ def classify_native_outcome(
     # satisfied, and every required effect verified.
     if (
         evidence.execution_started
+        and evidence.client_surface in (
+            ClientSurface.IOS, ClientSurface.WEB, ClientSurface.WORK
+        )
         and evidence.terminal_message_observed
         and evidence.native_error_class == NativeErrorClass.NONE
         and required_input_ok
