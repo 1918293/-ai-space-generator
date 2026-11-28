@@ -30,19 +30,6 @@ def evidence(**overrides):
     return NativeContinuationEvidence(**values)
 
 
-# Fixture-only stand-in for an independent native-host observer. Production
-# callers must validate this event with the actual native provider, not use a
-# lambda that merely returns True or treat these fixture identifiers as real.
-def native_delivery_fixture(sample):
-    return (
-        sample.task_id == "execution-surface-isolation"
-        and sample.conversation_id == "fixture-conversation"
-        and sample.native_terminal_ref == "native-terminal:fixture-message"
-        and sample.native_terminal_ref in sample.evidence_refs
-        and sample.client_surface in (ClientSurface.IOS, ClientSurface.WEB, ClientSurface.WORK)
-    )
-
-
 def bound_terminal_evidence(**overrides):
     values = dict(
         terminal_message_observed=True,
@@ -59,11 +46,11 @@ def test_missing_terminal_after_verified_readback_is_ambiguous_delivery():
     assert classify_native_outcome(evidence(), persistence_required=True) == DetectionOutcome.AMBIGUOUS_DELIVERY
 
 
-def test_verified_terminal_and_required_readback_is_complete_verified():
+def test_complete_looking_terminal_without_native_host_is_ambiguous():
     sample = bound_terminal_evidence()
     assert classify_native_outcome(
-        sample, persistence_required=True, native_delivery_verifier=native_delivery_fixture,
-    ) == DetectionOutcome.COMPLETE_VERIFIED
+        sample, persistence_required=True,
+    ) == DetectionOutcome.AMBIGUOUS_DELIVERY
 
 
 def test_missing_required_readback_fails_closed_even_with_terminal_message():
@@ -319,13 +306,12 @@ def test_verified_effect_without_dispatched_tool_cannot_mint_completion():
     assert classify_native_outcome(sample, persistence_required=True, effect_required=True) == DetectionOutcome.UNKNOWN_EFFECT
 
 
-def test_real_native_surface_with_terminal_and_readback_still_whitelisted():
+def test_native_surface_label_and_readback_cannot_prove_host_delivery():
     for surface in (ClientSurface.IOS, ClientSurface.WEB, ClientSurface.WORK):
         sample = bound_terminal_evidence(client_surface=surface)
         assert classify_native_outcome(
             sample, persistence_required=True, effect_required=True,
-            native_delivery_verifier=native_delivery_fixture,
-        ) == DetectionOutcome.COMPLETE_VERIFIED
+        ) == DetectionOutcome.AMBIGUOUS_DELIVERY
 
 
 def test_native_completion_needs_independent_bound_verifier():
@@ -342,27 +328,28 @@ def test_native_completion_needs_independent_bound_verifier():
         bound_terminal_evidence(conversation_id="other-conversation"),
         bound_terminal_evidence(native_terminal_ref=""),
         bound_terminal_evidence(evidence_refs=("workflow-only:fixture",)),
+        bound_terminal_evidence(
+            conversation_id="invented", native_terminal_ref="invented",
+            evidence_refs=("invented",),
+        ),
     ):
-        assert classify_native_outcome(
-            corrupt, native_delivery_verifier=native_delivery_fixture,
-        ) == DetectionOutcome.AMBIGUOUS_DELIVERY
+        assert classify_native_outcome(corrupt) == DetectionOutcome.AMBIGUOUS_DELIVERY
 
 
-def test_native_verifier_unavailable_failure_and_nonbool_fail_closed():
-    sample = bound_terminal_evidence()
-    def unavailable(_sample):
-        raise RuntimeError("native host unavailable")
-    for verifier in (None, unavailable, lambda _e: "true", lambda _e: None):
-        assert classify_native_outcome(
-            sample, native_delivery_verifier=verifier,
-        ) == DetectionOutcome.AMBIGUOUS_DELIVERY
+def test_untrusted_callback_cannot_be_injected_as_completion_authority():
+    from inspect import signature
+    assert "native_delivery_verifier" not in signature(classify_native_outcome).parameters
+    # A self-declared provider trace/ref still cannot authenticate native delivery.
+    sample = bound_terminal_evidence(
+        conversation_id="invented", native_terminal_ref="invented",
+        evidence_refs=("invented",), provider_trace_available=True,
+    )
+    assert classify_native_outcome(sample) == DetectionOutcome.AMBIGUOUS_DELIVERY
 
 
 def test_native_surface_string_label_is_not_a_valid_provider_observation():
     sample = bound_terminal_evidence(client_surface="ios")
-    assert classify_native_outcome(
-        sample, native_delivery_verifier=native_delivery_fixture,
-    ) == DetectionOutcome.UNKNOWN_EFFECT
+    assert classify_native_outcome(sample) == DetectionOutcome.UNKNOWN_EFFECT
 
 
 def test_diagnostic_retest_rejects_corrupt_or_truthy_inputs():
