@@ -485,3 +485,30 @@ def test_native_completion_malformed_unhashable_domains_fail_closed():
     ]
     for key, value, expected in invalid:
         assert assess_native_completion(_native_sample(**{key: value}))["status"] == expected
+
+
+def test_native_delta_different_task_never_inherits_retest_decision():
+    original = _native_sample()
+    other = _native_sample(
+        task_id="ROOM_20PHOTOS_SPATIAL_RECONSTRUCTION",
+        observed_at="2026-11-28T15:45:00+08:00",
+    )
+    assert assess_native_diagnostic_delta(
+        original, other, natural_use=True,
+    )["status"] == "HOLD_DIFFERENT_TASK_BASELINE"
+    assert assess_native_diagnostic_delta(
+        original, other,
+    )["status"] == "HOLD_DIFFERENT_TASK_BASELINE"
+
+
+def test_native_delta_old_or_equivalent_timestamp_is_not_new_natural_evidence():
+    baseline = _native_sample()
+    for older in (
+        "2026-11-28T15:29:00+08:00",
+        "2026-11-28T07:30:00Z",
+        "2026-11-28T15:30:00+08:00",
+    ):
+        assert assess_native_diagnostic_delta(
+            baseline, _native_sample(observed_at=older),
+            natural_use=True,
+        )["status"] == "NO_MATERIAL_DELTA_DO_NOT_RETEST"
