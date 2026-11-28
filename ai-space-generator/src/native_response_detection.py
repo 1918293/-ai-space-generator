@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Callable
 
 
 class ClientSurface(StrEnum):
@@ -58,6 +59,8 @@ class NativeContinuationEvidence:
     required_input_state: RequiredInputState = RequiredInputState.NOT_REQUIRED
     native_error_class: NativeErrorClass = NativeErrorClass.NONE
     conversation_id: str = ""
+    # Native event identity is a *locator*, not proof without trusted provider verification.
+    native_terminal_ref: str = ""
     public_status_snapshot: str = "unknown"
     public_status_time_correlation_verified: bool = False
     evidence_refs: tuple[str, ...] = ()
@@ -87,41 +90,85 @@ def reconcile_tool_effect_state(
     return ToolEffectState.UNKNOWN
 
 
+def _valid_evidence_envelope(evidence: NativeContinuationEvidence) -> bool:
+    # Dataclass annotations do not validate untrusted/replayed runtime inputs.
+    if not isinstance(evidence, NativeContinuationEvidence):
+        return False
+    if type(evidence.task_id) is not str or not evidence.task_id.strip():
+        return False
+    if type(evidence.mode) is not str or evidence.mode not in ("EXP", "FAM", "EXE", "INT", "SYS"):
+        return False
+    for value in (
+        evidence.execution_started, evidence.tool_dispatch_observed,
+        evidence.readback_observed, evidence.terminal_message_observed,
+        evidence.public_status_time_correlation_verified,
+        evidence.provider_trace_available,
+    ):
+        if type(value) is not bool:
+            return False
+    for value, domain in (
+        (evidence.client_surface, ClientSurface),
+        (evidence.tool_effect_state, ToolEffectState),
+        (evidence.required_input_state, RequiredInputState),
+        (evidence.native_error_class, NativeErrorClass),
+    ):
+        if not isinstance(value, domain):
+            return False
+    for value in (
+        evidence.conversation_id, evidence.native_terminal_ref,
+        evidence.public_status_snapshot, evidence.failure_signature,
+        evidence.environment_fingerprint,
+    ):
+        if type(value) is not str:
+            return False
+    if (
+        type(evidence.evidence_refs) is not tuple
+        or any(type(ref) is not str or not ref.strip() for ref in evidence.evidence_refs)
+    ):
+        return False
+    if type(evidence.observed_at) is not str:
+        return False
+    try:
+        stamp = datetime.fromisoformat(evidence.observed_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return stamp.tzinfo is not None and stamp.utcoffset() is not None
+
+
+def _native_terminal_verified(
+    evidence: NativeContinuationEvidence,
+    verifier: Callable[[NativeContinuationEvidence], bool] | None,
+) -> bool:
+    # No raw envelope field, arbitrary surface label or self-asserted flag proves
+    # delivery in the native ChatGPT UI. The caller must provide a *trusted*
+    # provider-backed verifier that checks this exact task/conversation/event
+    # against the native delivery source. This module has no native host access.
+    if (
+        not callable(verifier)
+        or not evidence.conversation_id.strip()
+        or not evidence.native_terminal_ref.strip()
+        or evidence.native_terminal_ref not in evidence.evidence_refs
+    ):
+        return False
+    try:
+        return verifier(evidence) is True
+    except Exception:
+        # Missing/unavailable/failed host observation must never mint completion.
+        return False
+
+
 def classify_native_outcome(
     evidence: NativeContinuationEvidence,
     *,
     persistence_required: bool = False,
     effect_required: bool = False,
+    native_delivery_verifier: Callable[[NativeContinuationEvidence], bool] | None = None,
 ) -> DetectionOutcome:
-    # Dataclass annotations do not enforce types at runtime. A non-boolean
-    # string such as "false" must never mint a positive native completion.
-    # Unknown/corrupt envelopes remain uncertain, not verified terminal events.
-    if not isinstance(evidence, NativeContinuationEvidence):
-        return DetectionOutcome.UNKNOWN_EFFECT
-    if not isinstance(evidence.task_id, str) or not evidence.task_id.strip():
-        return DetectionOutcome.UNKNOWN_EFFECT
-    if evidence.mode not in ("EXP", "FAM", "EXE", "INT", "SYS"):
-        return DetectionOutcome.UNKNOWN_EFFECT
-    for value in (
-        evidence.execution_started, evidence.tool_dispatch_observed,
-        evidence.readback_observed, evidence.terminal_message_observed,
-    ):
-        if type(value) is not bool:
-            return DetectionOutcome.UNKNOWN_EFFECT
     if (
-        evidence.client_surface not in tuple(ClientSurface)
-        or evidence.tool_effect_state not in tuple(ToolEffectState)
-        or evidence.required_input_state not in tuple(RequiredInputState)
-        or evidence.native_error_class not in tuple(NativeErrorClass)
+        not _valid_evidence_envelope(evidence)
+        or type(persistence_required) is not bool
+        or type(effect_required) is not bool
     ):
-        return DetectionOutcome.UNKNOWN_EFFECT
-    if not isinstance(evidence.observed_at, str):
-        return DetectionOutcome.UNKNOWN_EFFECT
-    try:
-        stamp = datetime.fromisoformat(evidence.observed_at.replace("Z", "+00:00"))
-    except ValueError:
-        return DetectionOutcome.UNKNOWN_EFFECT
-    if stamp.tzinfo is None or stamp.utcoffset() is None:
         return DetectionOutcome.UNKNOWN_EFFECT
 
     # Consequential effect ambiguity dominates delivery state. Never use a
@@ -179,6 +226,7 @@ def classify_native_outcome(
         )
         and evidence.terminal_message_observed
         and evidence.native_error_class == NativeErrorClass.NONE
+        and _native_terminal_verified(evidence, native_delivery_verifier)
         and required_input_ok
         and required_readback_ok
         and required_effect_ok
@@ -201,6 +249,14 @@ def admit_diagnostic_retest(
     *,
     natural_use_recurrence: bool = False,
 ) -> DiagnosticAdmission:
+    # Malformed evidence or truthy non-bool flags cannot create retest deltas,
+    # including fake reconciliation (UNKNOWN -> None) or fake provider traces.
+    if (
+        not _valid_evidence_envelope(previous)
+        or not _valid_evidence_envelope(proposed)
+        or type(natural_use_recurrence) is not bool
+    ):
+        return DiagnosticAdmission(False, "INVALID_DIAGNOSTIC_EVIDENCE")
     # Never suppress or admit a new TASK on another TASK's baseline.
     # Resolve that TASK's own evidence before any diagnostic comparison.
     if previous.task_id != proposed.task_id:
