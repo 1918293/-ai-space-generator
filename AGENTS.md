@@ -18,6 +18,14 @@
 
 AI 不應混淆上述三者的角色。
 
+## Hao System 核心任務與概念介面分流（2026-11-29）
+
+本庫包含 Hao System 執行／架構相關程式，也包含根目錄與 `ai-space-generator-pages/` 的 AI Space Generator 概念前端。共用 Repository 不代表兩者具有相同父 TASK、Current 或驗收；取得某段程式碼、發現重複 CSS，不能直接把該前端升格為 Hao System 核心工作。
+
+Hao System／Auto 核心需求須先以 Hao 最新指令、Google Drive 正式 Project Guidance 與原父 TASK 的已驗證 Current 判斷：優先續接並完成已授權的真實原目標、核對 provider effect／QA、降低額外補述與重工；保留 Hao 自願使用 `@Auto` 的入口。DesignSystem、`DESIGN.md`、元件庫及 UI 重構只有在 Hao 明確指定此作品，或能證明是原任務必要且可驗收的依賴時，才列為執行目標。
+
+此段只約束本 Repository 的 AI 選題與工作範圍，不改寫正式 Authority；文件、Commit、CI 通過不等於原作品已部署或 Hao 最終驗收。
+
 ---
 
 # 工作目標
