@@ -1,5 +1,7 @@
 from dataclasses import fields
 
+import pytest
+
 from src.action_catalog import (
     ActionBinding,
     ActionCatalog,
@@ -68,6 +70,26 @@ def catalog():
             ),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    ("archetype", "externality", "error"),
+    [
+        ("UNKNOWN", ActionExternality.PRIVATE_REVERSIBLE, "INVALID_ACTION_ARCHETYPE"),
+        ("MUTATE", ActionExternality.PRIVATE_REVERSIBLE, "INVALID_ACTION_ARCHETYPE"),
+        (ActionArchetype.PUBLISH, "UNKNOWN", "INVALID_ACTION_EXTERNALITY"),
+        (ActionArchetype.PUBLISH, "EXTERNAL_IRREVERSIBLE", "INVALID_ACTION_EXTERNALITY"),
+    ],
+)
+def test_catalog_rejects_untyped_or_unknown_safety_classes_before_model_ingress(
+    archetype, externality, error
+):
+    binding = ActionBinding(
+        "provider.dangerous_action", "tool", "provider", "update",
+        archetype, externality,
+    )
+    with pytest.raises(ValueError, match=error):
+        ActionCatalog([binding])
 
 
 def test_model_intent_schema_has_no_safety_or_authorization_assertion_fields():
