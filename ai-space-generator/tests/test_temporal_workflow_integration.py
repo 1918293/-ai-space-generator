@@ -122,6 +122,12 @@ class Broker:
         return ToolOutcome(True, f"TOOL-{self.calls}", "fake-provider")
 
 
+class AmbiguousEffectBroker(Broker):
+    async def execute(self, proposal):
+        self.calls += 1
+        raise ConnectionError("response lost after possible provider write")
+
+
 class Verifier:
     def __init__(self, *, fail=False):
         self.calls = 0
@@ -171,8 +177,9 @@ async def run_workflow(
     verifier=None,
     authority_guard=None,
     authorize=False,
+    broker=None,
 ):
-    broker = Broker()
+    broker = broker if broker is not None else Broker()
     verifier = verifier or Verifier()
     activities = ExecutionActivities(broker, verifier, authority_guard)
     task_queue = f"hao-control-{uuid.uuid4()}"
@@ -230,6 +237,32 @@ def test_temporal_e2e_side_effect_verification_failure_persists_unsynced_state()
     assert result.record.phase == RunPhase.UNSYNCED
     assert result.record.failure_stage == FailureStage.PERSISTENCE
     assert result.record.failure_code == "READBACK_MISMATCH"
+    assert result.completion.allowed is False
+
+
+def test_temporal_e2e_activity_exception_on_mutation_is_unsynced_not_failed():
+    broker = AmbiguousEffectBroker()
+    result, broker, verifier, _ = asyncio.run(
+        run_workflow(external_action(), broker=broker, authorize=True)
+    )
+    assert broker.calls == 1
+    assert verifier.calls == 0
+    assert result.record.phase == RunPhase.UNSYNCED
+    assert result.record.failure_stage == FailureStage.PERSISTENCE
+    assert result.record.failure_code.startswith("ACTIVITY_EXCEPTION:")
+    assert result.completion.allowed is False
+
+
+def test_temporal_e2e_activity_exception_on_read_is_failed_without_mutation():
+    broker = AmbiguousEffectBroker()
+    result, broker, verifier, _ = asyncio.run(
+        run_workflow(read_action(), broker=broker)
+    )
+    assert broker.calls == 1
+    assert verifier.calls == 0
+    assert result.record.phase == RunPhase.FAILED
+    assert result.record.failure_stage == FailureStage.TOOL_EXECUTION
+    assert result.record.failure_code.startswith("ACTIVITY_EXCEPTION:")
     assert result.completion.allowed is False
 
 

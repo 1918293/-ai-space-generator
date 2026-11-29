@@ -13,6 +13,7 @@ from .controlled_runner import (
     VerificationOutcome,
     apply_authority_preflight,
     apply_tool_outcome,
+    classify_tool_execution_exception,
     apply_verification_outcome,
 )
 from .execution_control import (
@@ -231,11 +232,11 @@ class HaoExecutionControlWorkflow:
                 result_type=ToolOutcome,
             )
         except Exception as exc:
-            self._record = record_failure(
+            self._record = classify_tool_execution_exception(
                 self._record,
-                stage=FailureStage.TOOL_EXECUTION,
+                self._proposal,
                 code=f"ACTIVITY_EXCEPTION:{type(exc).__name__}",
-                mechanism="temporal-tool-activity-exception",
+                mechanism="temporal-tool-activity-effect-unknown",
             )
             return DurableRunResult(
                 self._record,

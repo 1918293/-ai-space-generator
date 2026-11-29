@@ -153,6 +153,38 @@ def test_executor_exception_becomes_loud_typed_failure():
     assert result.record.failure_code == "EXECUTOR_EXCEPTION:RuntimeError"
 
 
+def test_mutation_executor_exception_is_unsynced_until_effect_is_reconciled():
+    executor = CountingExecutor(exc=ConnectionError("response lost after possible write"))
+    verifier = CountingVerifier()
+    proposal = publish_action(
+        archetype=ActionArchetype.MUTATE,
+        externality=ActionExternality.PRIVATE_REVERSIBLE,
+    )
+    result = run_controlled_action(
+        record(), proposal, executor=executor, verifier=verifier
+    )
+    assert executor.calls == 1
+    assert verifier.calls == 0
+    assert result.record.phase == RunPhase.UNSYNCED
+    assert result.record.failure_stage == FailureStage.PERSISTENCE
+    assert result.record.failure_code == "EXECUTOR_EXCEPTION:ConnectionError"
+    assert result.completion.allowed is False
+
+
+def test_publish_executor_exception_is_unsynced_not_safe_to_retry():
+    executor = CountingExecutor(exc=ConnectionError("response lost after possible send"))
+    verifier = CountingVerifier()
+    result = run_controlled_action(
+        record(), publish_action(), executor=executor, verifier=verifier,
+        hao_authorized_scopes={"SEND_EXTERNAL"},
+    )
+    assert executor.calls == 1
+    assert verifier.calls == 0
+    assert result.record.phase == RunPhase.UNSYNCED
+    assert result.record.failure_stage == FailureStage.PERSISTENCE
+    assert result.completion.allowed is False
+
+
 def test_success_without_receipt_is_not_allowed_to_become_observed_success():
     executor = CountingExecutor(ToolOutcome(True, "", ""))
     verifier = CountingVerifier()
