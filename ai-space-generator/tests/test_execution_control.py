@@ -131,6 +131,31 @@ def test_external_action_is_admitted_when_exact_scope_is_authorized():
     assert updated.phase == RunPhase.ADMITTED
 
 
+@pytest.mark.parametrize(
+    ("archetype", "externality", "expected_code"),
+    [
+        ("UNRECOGNIZED_MUTATION", ActionExternality.PRIVATE_REVERSIBLE, "INVALID_ACTION_ARCHETYPE"),
+        ("MUTATE", ActionExternality.PRIVATE_REVERSIBLE, "INVALID_ACTION_ARCHETYPE"),
+        (ActionArchetype.PUBLISH, "UNKNOWN_HIGH_IMPACT", "INVALID_ACTION_EXTERNALITY"),
+        (ActionArchetype.PUBLISH, "EXTERNAL_IRREVERSIBLE", "INVALID_ACTION_EXTERNALITY"),
+    ],
+)
+def test_untyped_or_unknown_action_classification_fails_closed(archetype, externality, expected_code):
+    # Plain strings are not trusted enum instances, including valid-looking
+    # names. An unknown class must not bypass mutation or approval gates.
+    action = mutate_action(
+        archetype=archetype,
+        externality=externality,
+        expected_state_delta="",
+        idempotency_key="",
+    )
+    updated, decision = admit_action(base_record(), action)
+    assert decision.allowed is False
+    assert decision.code == expected_code
+    assert decision.failed_at == FailureStage.POLICY
+    assert updated.phase == RunPhase.BLOCKED
+
+
 def test_mutation_requires_expected_delta_and_idempotency_key():
     updated, decision = admit_action(base_record(), mutate_action(expected_state_delta=""))
     assert decision.allowed is False

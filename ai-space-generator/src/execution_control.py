@@ -265,6 +265,13 @@ def action_requires_persistence_evidence(proposal: ActionProposal | None) -> boo
 
 
 def validate_action_contract(proposal: ActionProposal) -> ControlDecision:
+    # StrEnum compares equal to ordinary strings, so membership tests alone
+    # cannot establish a typed policy boundary. Unknown raw strings would
+    # otherwise evade mutation or externality-specific admission checks.
+    if not isinstance(proposal.archetype, ActionArchetype):
+        return ControlDecision(False, "INVALID_ACTION_ARCHETYPE", FailureStage.POLICY)
+    if not isinstance(proposal.externality, ActionExternality):
+        return ControlDecision(False, "INVALID_ACTION_EXTERNALITY", FailureStage.POLICY)
     if not proposal.action_id.strip():
         return ControlDecision(False, "MISSING_ACTION_ID", FailureStage.PLAN)
     if not proposal.capability.strip() or not proposal.provider.strip() or not proposal.action_name.strip():
