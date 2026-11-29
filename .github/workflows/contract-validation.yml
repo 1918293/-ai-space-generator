@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fam/contracts-v0.1
+      - main
   pull_request:
     branches:
       - main
