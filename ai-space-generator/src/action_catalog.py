@@ -75,6 +75,12 @@ class ActionCatalog:
                 raise ValueError(f"DUPLICATE_BINDING_ID:{key}")
             if not binding.capability.strip() or not binding.provider.strip() or not binding.action_name.strip():
                 raise ValueError(f"INCOMPLETE_BINDING:{key}")
+            # Dataclass annotations are not runtime validation. A trusted catalog
+            # cannot let plain strings bypass typed safety classification.
+            if not isinstance(binding.archetype, ActionArchetype):
+                raise ValueError(f"INVALID_ACTION_ARCHETYPE:{key}")
+            if not isinstance(binding.externality, ActionExternality):
+                raise ValueError(f"INVALID_ACTION_EXTERNALITY:{key}")
             allowed = tuple(item.strip() for item in binding.allowed_argument_keys if item.strip())
             required = tuple(item.strip() for item in binding.required_argument_keys if item.strip())
             if len(set(allowed)) != len(allowed):
