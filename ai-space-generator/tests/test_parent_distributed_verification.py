@@ -19,6 +19,7 @@ from src.execution_control import (
     EvidenceOrigin,
     EvidenceReceipt,
     ExecutionRecord,
+    FailureStage,
     Mode,
     RunPhase,
 )
@@ -307,7 +308,9 @@ def test_failed_consequential_activity_is_not_retried_after_worker_replacement(t
                     issued_at="2026-09-05T14:04:00+08:00",
                 )
             assert first.authoritative is False
-            assert first.record.phase == RunPhase.FAILED
+            assert first.record.phase == RunPhase.UNSYNCED
+            assert first.record.failure_stage == FailureStage.PERSISTENCE
+            assert first.record.failure_code.startswith("ACTIVITY_EXCEPTION:")
             assert broker.calls == 1
 
             _, service_b = await make_service(env, tmp_path, broker, queue)
@@ -321,7 +324,8 @@ def test_failed_consequential_activity_is_not_retried_after_worker_replacement(t
 
     replay, calls = asyncio.run(scenario())
     assert replay.authoritative is False
-    assert replay.record.phase == RunPhase.FAILED
+    assert replay.record.phase == RunPhase.UNSYNCED
+    assert replay.record.failure_stage == FailureStage.PERSISTENCE
     assert calls == 1
 
 

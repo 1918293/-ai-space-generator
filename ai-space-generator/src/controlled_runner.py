@@ -156,6 +156,30 @@ def _ambiguous_effect_from_executing(
     )
 
 
+def classify_tool_execution_exception(
+    executing: ExecutionRecord,
+    proposal: ActionProposal,
+    *,
+    code: str,
+    mechanism: str,
+) -> ExecutionRecord:
+    """A post-dispatch exception does not prove a mutation had no effect.
+
+    Side-effecting actions must be reconciled before any equivalent retry.
+    Reads can retain the ordinary FAILED classification.
+    """
+    if action_requires_persistence_evidence(proposal):
+        return _ambiguous_effect_from_executing(
+            executing, code=code, mechanism=mechanism
+        )
+    return record_failure(
+        executing,
+        stage=FailureStage.TOOL_EXECUTION,
+        code=code,
+        mechanism=mechanism,
+    )
+
+
 def apply_tool_outcome(
     executing: ExecutionRecord,
     proposal: ActionProposal,
@@ -316,11 +340,11 @@ def run_controlled_action(
     try:
         tool_outcome = executor.execute(proposal)
     except Exception as exc:
-        failed = record_failure(
+        failed = classify_tool_execution_exception(
             executing,
-            stage=FailureStage.TOOL_EXECUTION,
+            proposal,
             code=f"EXECUTOR_EXCEPTION:{type(exc).__name__}",
-            mechanism="executor-exception",
+            mechanism="executor-exception-effect-unknown",
         )
         return ControlledRunResult(
             failed,
