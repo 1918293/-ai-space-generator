@@ -479,6 +479,13 @@ def can_retry(record: ExecutionRecord, *, mechanism: str, material_delta: bool, 
         return ControlDecision(False, "MISSING_FAILURE_MECHANISM", FailureStage.PLAN)
     if mechanism == record.last_failure_mechanism and not material_delta:
         return ControlDecision(False, "NO_DELTA_RETRY_BLOCKED", record.failure_stage)
+    # A changed failure label or proposed route does not reconcile a possibly
+    # committed provider effect. Reconciliation must happen outside this retry
+    # admission helper, with original-target evidence, before retry can proceed.
+    if record.phase == RunPhase.UNSYNCED:
+        return ControlDecision(
+            False, "UNSYNCED_EFFECT_RECONCILIATION_REQUIRED", FailureStage.PERSISTENCE
+        )
     if material_delta and not retry_basis.strip():
         return ControlDecision(False, "MATERIAL_DELTA_REQUIRES_BASIS", FailureStage.PLAN)
     return ControlDecision(True, "RETRY_ALLOWED")

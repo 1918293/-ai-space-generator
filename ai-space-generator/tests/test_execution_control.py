@@ -368,6 +368,32 @@ def test_unsynced_state_also_blocks_same_mechanism_retry_without_delta():
     assert decision.code == "NO_DELTA_RETRY_BLOCKED"
 
 
+@pytest.mark.parametrize(
+    ("mechanism", "material_delta", "retry_basis"),
+    [
+        ("other-provider-binding", False, ""),
+        ("readback-mismatch", True, "new method after failure"),
+        ("other-provider-binding", True, "new method after failure"),
+    ],
+)
+def test_unsynced_retry_requires_effect_reconciliation_even_after_route_change(
+    mechanism, material_delta, retry_basis
+):
+    observed = base_record(phase=RunPhase.OBSERVED, action=mutate_action())
+    unsynced = mark_unsynced(
+        observed, code="READBACK_MISMATCH", mechanism="readback-mismatch"
+    )
+    decision = can_retry(
+        unsynced,
+        mechanism=mechanism,
+        material_delta=material_delta,
+        retry_basis=retry_basis,
+    )
+    assert decision.allowed is False
+    assert decision.code == "UNSYNCED_EFFECT_RECONCILIATION_REQUIRED"
+    assert decision.failed_at == FailureStage.PERSISTENCE
+
+
 def test_retry_is_allowed_only_when_material_delta_has_a_basis():
     failed = record_failure(
         base_record(phase=RunPhase.EXECUTING),

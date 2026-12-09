@@ -10,6 +10,7 @@ from .reconciliation import (
     ReconciliationCase,
     ReconciliationDisposition,
     ReconciliationPhase,
+    evaluate_reconciliation,
 )
 
 
@@ -132,6 +133,10 @@ class PostgresReconciliationRetryStore:
             ReconciliationDisposition.COMPENSATE_VERIFIED,
         }:
             raise PermissionError("RECONCILIATION_DISPOSITION_NOT_RETRY_SAFE")
+        # Durable phase and disposition are not sufficient by themselves:
+        # require the actual verified readback/compensation evidence, too.
+        if not evaluate_reconciliation(case, case.disposition).allowed:
+            raise PermissionError("RECONCILIATION_VERIFIED_EVIDENCE_REQUIRED")
 
     def reserve(
         self,
