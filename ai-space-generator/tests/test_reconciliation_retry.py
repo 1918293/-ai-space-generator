@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -168,6 +169,55 @@ def test_retry_reservation_rejects_unresolved_or_unsafe_disposition(tmp_path):
             case=unsafe,
             owner_ref="hao-sub",
             request_fingerprint=unsafe_fp,
+        )
+
+
+@pytest.mark.parametrize(
+    ("disposition", "evidence_kinds"),
+    [
+        (ReconciliationDisposition.ADOPT_VERIFIED_STATE, ()),
+        (
+            ReconciliationDisposition.ADOPT_VERIFIED_STATE,
+            (ReconciliationEvidenceKind.STATE_READBACK,),
+        ),
+        (
+            ReconciliationDisposition.COMPENSATE_VERIFIED,
+            (
+                ReconciliationEvidenceKind.STATE_READBACK,
+                ReconciliationEvidenceKind.VERIFICATION_PASS,
+            ),
+        ),
+    ],
+)
+def test_retry_reservation_rejects_resolved_flag_without_verified_evidence(
+    tmp_path, disposition, evidence_kinds
+):
+    # Model a stale/malformed durable record. A terminal phase alone must not
+    # authorize a fresh external action, even when its disposition looks safe.
+    evidence = tuple(
+        ReconciliationEvidence(
+            f"EVIDENCE-{i}", kind, True, "provider-readback-test"
+        )
+        for i, kind in enumerate(evidence_kinds)
+    )
+    malformed = replace(
+        open_case(),
+        phase=ReconciliationPhase.RESOLVED,
+        disposition=disposition,
+        evidence=evidence,
+        resolution_code="PREMATURE_TERMINAL",
+    )
+    fingerprint = retry_request_fingerprint(
+        case=malformed, expected_state_delta="changed expected state"
+    )
+    retry_store = store(tmp_path / "retry.sqlite3")
+    with pytest.raises(
+        PermissionError, match="RECONCILIATION_VERIFIED_EVIDENCE_REQUIRED"
+    ):
+        retry_store.reserve(
+            case=malformed,
+            owner_ref="hao-sub",
+            request_fingerprint=fingerprint,
         )
 
 
