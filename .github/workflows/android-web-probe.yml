@@ -1,0 +1,36 @@
+name: Android web probe
+on:
+  push:
+    branches: [test/android-web-probe-20261229]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb shell getprop sys.boot_completed
+            adb shell am start -a android.settings.SETTINGS
+            adb shell input keyevent 3
+            adb exec-out screencap -p > screen.png
+            file screen.png
+            python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/http.log 2>&1 & 
+            sleep 1
+            curl --fail http://127.0.0.1:8765/screen.png -o fetched.png
+            cmp screen.png fetched.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-screen
+          path: screen.png
+          retention-days: 1
