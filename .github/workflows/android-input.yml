@@ -1,0 +1,76 @@
+name: Android input probe
+on:
+  push:
+    branches: [test/android-web-probe-20261229]
+    paths: ['.github/workflows/android-input.yml']
+permissions:
+  contents: read
+jobs:
+  input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Prepare
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          npm install --no-save playwright
+          npx playwright install chromium
+          cat > server.py <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          import subprocess,json,re
+          html=b"""<img id="screen" width="320" height="640"><input id="text"><button id="send">Send</button><script>
+          let frames=0; async function refresh(){let r=await fetch('/frame');let u=URL.createObjectURL(await r.blob());let i=document.querySelector('img');let old=i.src;i.src=u;await i.decode();if(old.startsWith('blob:'))URL.revokeObjectURL(old);document.body.dataset.frames=++frames;setTimeout(refresh,300)}refresh();
+          async function send(v){let r=await fetch('/input',{method:'POST',body:JSON.stringify(v)});if(!r.ok)throw Error('input');document.body.dataset.ack=String(+(document.body.dataset.ack||0)+1)}
+          screen.onclick=e=>send({x:Math.floor(e.offsetX),y:Math.floor(e.offsetY)});document.querySelector('#send').onclick=()=>send({text:document.querySelector('#text').value});
+          </script>"""
+          class H(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  b=subprocess.check_output(['adb','exec-out','screencap','-p']) if self.path=='/frame' else html
+                  self.send_response(200);self.send_header('Content-Type','image/png' if self.path=='/frame' else 'text/html');self.end_headers();self.wfile.write(b)
+              def do_POST(self):
+                  try:
+                      assert self.path=='/input'
+                      v=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                      if 'text' in v:
+                          assert re.fullmatch('[A-Za-z0-9]{1,40}',v['text'])
+                          args=['text',v['text']]
+                      else:
+                          assert 0<=v['x']<320 and 0<=v['y']<640
+                          args=['tap',str(v['x']),str(v['y'])]
+                      subprocess.check_call(['adb','shell','input']+args)
+                      self.send_response(200);self.end_headers()
+                  except Exception:
+                      self.send_error(400)
+          HTTPServer(('127.0.0.1',8765),H).serve_forever()
+          PY
+          cat > test.cjs <<'JS'
+          const {chromium}=require('playwright');const fs=require('fs');
+          (async()=>{const b=await chromium.launch();try{const p=await b.newPage();await p.goto('http://127.0.0.1:8765');await p.waitForFunction(()=>+document.body.dataset.frames>=3);await p.locator('img').click({position:{x:150,y:100}});await p.waitForFunction(()=>document.body.dataset.ack==='1');await p.fill('#text','HaoProbe123');await p.click('#send');await p.waitForFunction(()=>document.body.dataset.ack==='2');await p.waitForFunction(()=>+document.body.dataset.frames>=6);await p.screenshot({path:'browser.png'});fs.writeFileSync('frames.txt',await p.locator('body').getAttribute('data-frames'));}finally{await b.close()}})().catch(e=>{console.error(e);process.exit(1)});
+          JS
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb shell am start -a android.settings.SETTINGS
+            adb shell am start -a android.intent.action.VIEW -d 'https://example.com'
+            sleep 3
+            adb shell input keyevent 84
+            python3 server.py >/tmp/server.log 2>&1 &
+            sleep 1
+            node test.cjs
+            adb shell uiautomator dump /sdcard/window.xml
+            adb pull /sdcard/window.xml window.xml
+            grep -q HaoProbe123 window.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: input-evidence
+          path: |
+            browser.png
+            frames.txt
+            window.xml
+          retention-days: 1
