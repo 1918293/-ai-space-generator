@@ -1,0 +1,61 @@
+name: Android interactive probe
+on:
+  push:
+    branches: [test/android-web-probe-20261229]
+    paths: ['.github/workflows/android-interactive.yml']
+permissions:
+  contents: read
+jobs:
+  interactive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Prepare
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          npm install --no-save playwright
+          npx playwright install chromium
+          cat > probe.py <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          import subprocess
+          class H(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path == '/screen':
+                      b=subprocess.check_output(['adb','exec-out','screencap','-p'])
+                      t='image/png'
+                  else:
+                      b=b'<button id="settings" onclick="fetch(\'/settings\',{method:\'POST\'}).then(()=>document.body.dataset.done=1)">Settings</button><img src="/screen">'
+                      t='text/html'
+                  self.send_response(200); self.send_header('Content-Type',t); self.end_headers(); self.wfile.write(b)
+              def do_POST(self):
+                  if self.path != '/settings':
+                      self.send_error(404); return
+                  subprocess.check_call(['adb','shell','am','start','-a','android.settings.SETTINGS'])
+                  self.send_response(200); self.end_headers()
+          HTTPServer(('127.0.0.1',8765),H).serve_forever()
+          PY
+          cat > probe.cjs <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{const b=await chromium.launch({headless:true});try{const p=await b.newPage();await p.goto('http://127.0.0.1:8765');await p.click('#settings');await p.waitForFunction(()=>document.body.dataset.done==='1');await p.waitForTimeout(1500);await p.reload();await p.locator('img').evaluate(i=>i.decode());await p.screenshot({path:'browser.png'});}finally{await b.close()}})().catch(e=>{console.error(e);process.exit(1)});
+          JS
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb shell input keyevent 3
+            python3 probe.py >/tmp/probe.log 2>&1 &
+            sleep 1
+            node probe.cjs
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | tee activity.txt
+            grep -q com.android.settings activity.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-interaction
+          path: |
+            browser.png
+            activity.txt
+          retention-days: 1
