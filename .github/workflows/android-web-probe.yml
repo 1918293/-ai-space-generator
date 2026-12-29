@@ -2,6 +2,7 @@ name: Android web probe
 on:
   push:
     branches: [test/android-web-probe-20261229]
+    paths: ['.github/workflows/android-web-probe.yml']
 permissions:
   contents: read
 jobs:
